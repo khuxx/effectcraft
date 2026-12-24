@@ -1,0 +1,44 @@
+# The helper-host tests on a GitHub Windows runner, for storytold/effectcraft PR 5159 on its own: its exact head and the
+# main commit it starts from. This branch holds only this file; the PR's branch is not touched.
+name: PR 5159 on Windows
+on:
+  push:
+    branches: [test/5159-windows]
+permissions:
+  contents: read
+jobs:
+  helper-host:
+    name: helper-host tests, ${{ matrix.what }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: PR 5159 head d50298c14
+            repository: khuxx/effectcraft
+            sha: d50298c1419bf656b3f947ccd5808181f283d553
+          - what: main 188cae53a
+            repository: storytold/effectcraft
+            sha: 188cae53a958b399b0562304d1a83d065558df46
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: The commit under test
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustc --version
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest@0.9.150
+      - run: cargo nextest run -p effectcraft-helper-host --locked --no-fail-fast
