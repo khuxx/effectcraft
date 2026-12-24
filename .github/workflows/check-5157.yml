@@ -1,0 +1,57 @@
+# Tests of the library packages PR 5157 changes, on GitHub's Windows, Linux and macOS runners: the PR's own
+# head, and the main commit it sits on. This branch holds only this file; the PR's branch is not touched.
+name: PR 5157 on Windows, Linux and macOS
+on:
+  push:
+    branches: [test/5157-hosted]
+permissions:
+  contents: read
+jobs:
+  packages:
+    name: tests of the changed packages, ${{ matrix.os }}, ${{ matrix.what }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-15]
+        what: [PR 5157 head, main]
+        include: # adds the commit to each system's two jobs
+          - what: PR 5157 head
+            repository: khuxx/effectcraft
+            sha: bd518d46230697dcb47c3933bf2c2d358847c320
+          - what: main
+            repository: storytold/effectcraft
+            sha: dfa38e9280a9ca421931f1f651d6f3b1c2763ef2
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_TEST_STRIP: symbols
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: The commit under test
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+      - name: Linux packages (the list in the project's ci.yml)
+        if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev
+          libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers
+          libgl1-mesa-dev libasound2-dev
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustc --version
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest@0.9.150
+      - run: >-
+          cargo nextest run --locked --no-fail-fast -p effectcraft-helper-host -p effectcraft-engine -p effectcraft-effects
+          -p effectcraft-host -p effectcraft-project -p effectcraft-plugin -p effectcraft-render -p effectcraft-automation
