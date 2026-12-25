@@ -28,8 +28,9 @@ pub(super) fn select(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         if keep_properties {
-            // Rows (and mask points) of a layer the toggle deselects still go with it.
+            // Rows, keyframes and mask points of a layer the toggle deselects still go with it.
             s.state.selected_props.retain(|(l, _)| next.contains(l));
+            s.state.selected_keys.retain(|k| next.contains(&k.layer));
             s.state.selected_vertices.retain(|v| next.contains(&v.layer));
             s.state.selected_layers = next;
         } else {
