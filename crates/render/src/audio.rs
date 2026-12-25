@@ -6,7 +6,7 @@
 //!
 //! Callers mix in short blocks (one video frame, an audio device buffer, or a second of export).
 //! Effect parameters are evaluated once per block. Animated Audio Levels, and animated effects
-//! that work sample by sample (Stereo Mixer), are evaluated on a grid of comp samples every
+//! that work sample by sample (Stereo Mixer, Tone), are evaluated on a grid of comp samples every
 //! millisecond instead, so keyframed fades ramp smoothly whatever the block size. To make the
 //! result independent of block boundaries, layer effects are run from a cleared state over a
 //! pre-roll of earlier audio and only the block's tail is kept — so preview playback and export
@@ -22,6 +22,7 @@ use std::collections::HashMap;
 
 use effectcraft_effects::Params;
 use effectcraft_effects::audio_fx;
+use effectcraft_keyframe::Interp;
 use effectcraft_project::{Comp, GroupKind, ItemId, ItemKind, Layer, LayerSource, Node, Project, Value, essential};
 use effectcraft_time::{TICKS_PER_SECOND, Tick};
 
@@ -339,10 +340,39 @@ impl MixEnv<'_, '_> {
             let end = usize::try_from(next.saturating_sub(b0)).unwrap_or(frames).clamp(k + 1, frames);
             let t = sample_tick(i, self.rate);
             if let Some(piece) = buf.get_mut(k * 2..end * 2) {
-                audio_fx::process(id, &self.params(l, g, t), piece, self.rate, fx_clock(l, t));
+                let params = self.params(l, g, t);
+                if audio_fx::generates_audio(id) {
+                    let ahead = std::array::from_fn(|n| g.get(&format!("frequency{}", n + 1)).map_or(0.0, |p| self.cycles_ahead(l, p, t)));
+                    audio_fx::tone(&params, piece, f64::from(self.rate), fx_clock(l, t), ahead);
+                } else {
+                    audio_fx::process(id, &params, piece, self.rate, fx_clock(l, t));
+                }
             }
             k = end;
         }
+    }
+
+    /// The cycles frequency `p` has run at comp time `t`, over `frequency * time`: 0 while it
+    /// never glides. Computed from the keys alone, so it does not depend on where a block starts.
+    /// shortcut: an expression's frequency counts as not gliding; integrate it over the grid if one sweeps.
+    fn cycles_ahead(&self, l: &Layer, p: &effectcraft_project::Property, t: Tick) -> f64 {
+        const PIECES: u32 = 32;
+        if p.has_expression() || !p.keys.iter().rev().skip(1).any(|k| k.out_interp != Interp::Hold) {
+            return 0.0;
+        }
+        let now = fx_clock(l, t);
+        let at = |s: f64| self.ctx(Tick(l.start_time.0.saturating_add(Tick::from_seconds_f64(s).0))).value(l, p).as_f64();
+        let mut edges: Vec<f64> = p.keys.iter().map(|k| fx_clock(l, l.comp_time(k.time)).clamp(0.0, now.max(0.0))).chain([0.0, now.max(0.0)]).collect();
+        edges.sort_by(f64::total_cmp);
+        let run: f64 = edges
+            .windows(2)
+            .filter(|w| w[1] > w[0])
+            .map(|w| {
+                let d = (w[1] - w[0]) / f64::from(PIECES);
+                (0..PIECES).map(|i| at(w[0] + (f64::from(i) + 0.5) * d) * d).sum::<f64>()
+            })
+            .sum();
+        run - self.ctx(t).value(l, p).as_f64() * now
     }
 
     /// Linear gains (left, right) of the layer's Audio Levels for comp samples `i0 .. i0 + n`.
