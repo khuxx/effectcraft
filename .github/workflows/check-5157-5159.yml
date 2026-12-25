@@ -1,0 +1,72 @@
+# The project's own full check (`cargo xtask ci`: format, lints, layers, web build and every test, the app
+# and its window included) with pull requests 5157 and 5159 merged together, next to the main commit they
+# were merged into. This branch holds only this file; the pull requests' branches are not touched.
+name: PR 5157 and 5159 together, full check
+on:
+  push:
+    branches: [test/5157-5159-hosted]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: ${{ matrix.part }}, ${{ matrix.os }}, ${{ matrix.what }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [5157 + 5159, main]
+        os: [windows-latest, ubuntu-24.04, macos-15]
+        part: [lint, tests 1/4, tests 2/4, tests 3/4, tests 4/4]
+        include: # adds the commit to each job
+          - what: 5157 + 5159
+            repository: khuxx/effectcraft
+            sha: ddef3ad15a9c38529c2be501dac9d9ec7f93ee8f
+          - what: main
+            repository: storytold/effectcraft
+            sha: e04ffd4da62b43ec84908b4e5fe0b8a63561d4d3
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_TEST_STRIP: symbols
+      GOLDEN_GLIBC_STRICT: "1"
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - name: The commit under test
+        run: |
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+      - name: Linux packages (the list in the project's ci.yml)
+        if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          pkg-config libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libxcursor-dev
+          libxrandr-dev libxi-dev libfontconfig1-dev libfreetype-dev mesa-vulkan-drivers
+          libgl1-mesa-dev libasound2-dev
+      - run: >-
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          --target wasm32-unknown-unknown && rustup default stable && rustc --version
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest@0.9.150
+      - name: The After Effects test files
+        if: matrix.part != 'lint'
+        run: |
+          cargo xtask aep-corpus
+          echo "EFFECTCRAFT_AEP_FIXTURES=$PWD/corpus/aep" >> "$GITHUB_ENV"
+          echo "EFFECTCRAFT_AEP_FIXTURES_REQUIRED=1" >> "$GITHUB_ENV"
+      - name: The project's full check
+        run: |
+          if [ "$PART" = lint ]; then cargo xtask ci --lint; else
+            export EFFECTCRAFT_REQUIRE_GPU=1
+            cargo xtask ci --tests --shard "${PART#tests }"
+          fi
