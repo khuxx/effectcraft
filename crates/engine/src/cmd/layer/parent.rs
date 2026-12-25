@@ -252,7 +252,11 @@ pub(crate) fn parent_fixes(s: &Session, cid: ItemId, ids: &[LayerId], parent: Op
         reads: None,
     };
     let space = |id: Option<LayerId>| -> effectcraft_geom::Mat3 {
-        id.and_then(|i| comp.layer(i)).filter(|l| !l.is_3d()).map(|l| ectx.layer_to_comp(l).0).unwrap_or(effectcraft_geom::Mat3::IDENTITY)
+        // A 2D child of a 3D parent follows the parent's X/Y transform, without the camera.
+        id.and_then(|i| comp.layer(i)).map_or(effectcraft_geom::Mat3::IDENTITY, |l| {
+            let m = ectx.world_matrix(l).0;
+            effectcraft_geom::Mat3([[m[0][0], m[0][1], m[0][3]], [m[1][0], m[1][1], m[1][3]], [0.0, 0.0, 1.0]])
+        })
     };
     let decompose = |m: &effectcraft_geom::Mat3| {
         let a = m.0;
@@ -502,6 +506,30 @@ mod parent_chain_tests {
             assert!(s.undo());
             assert!(Arc::ptr_eq(&s.project, &parented));
         }
+    }
+    /// A 2D layer follows a 3D parent's scale, so it keeps that scale when the parent goes.
+    #[test]
+    fn flat_child_of_a_3d_parent_keeps_its_place() {
+        let (mut s, a, b, c) = fixture();
+        s.execute("layer.setSwitch", json!({"layers":[a],"switch":"threeD","value":true})).unwrap();
+        let world = |s: &Session| {
+            let cid = s.active_comp_id().unwrap();
+            let comp = s.active_comp().unwrap();
+            let ctx = effectcraft_render::EvalCtx::new(&s.project, cid, comp, s.time());
+            ctx.world_matrix(comp.layer(LayerId(c)).unwrap()).apply(effectcraft_geom::vec3(10.0, 0.0, 0.0))
+        };
+        let near = |p: effectcraft_geom::Vec3, q: effectcraft_geom::Vec3| assert!((p.x - q.x).hypot(p.y - q.y) < 1e-6, "{p:?} {q:?}");
+        let start = world(&s);
+        s.execute("layer.setParent", json!({"layers":[c],"parent":a})).unwrap();
+        near(world(&s), start);
+        s.execute("prop.set", json!({"layer":a,"path":"transform/scale","value":[50,50,50]})).unwrap();
+        let scaled = world(&s);
+        assert!((scaled.x - start.x).abs() > 1.0);
+        s.execute("layer.setParent", json!({"layers":[c],"parent":b})).unwrap();
+        near(world(&s), scaled);
+        s.execute("layer.setParent", json!({"layers":[c],"parent":a})).unwrap();
+        s.execute("edit.clear", json!({"layers":[a]})).unwrap();
+        near(world(&s), scaled);
     }
     #[test]
     fn ancestor_and_lookup_work_budgets_fail_closed() {
